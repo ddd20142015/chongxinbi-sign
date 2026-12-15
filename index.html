@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>冲新币 · 一键买</title>
+<style>
+  body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#0e1116;color:#e8ecf1;margin:0;padding:20px}
+  .wrap{max-width:480px;margin:0 auto}
+  h1{font-size:22px;margin:8px 0 4px}
+  .sub{color:#9aa7b4;font-size:13px;margin-bottom:16px}
+  .card{background:#171c24;border:1px solid #262f3c;border-radius:14px;padding:16px;margin-bottom:14px}
+  .token{font-size:20px;font-weight:700;word-break:break-word}
+  .addr{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all;color:#ffd479;background:#10141b;border:1px solid #2c3646;border-radius:8px;padding:10px;margin:10px 0}
+  .row{display:flex;justify-content:space-between;gap:12px;font-size:14px;padding:5px 0;color:#c7d0db}
+  .row b{color:#fff;text-align:right}
+  label{font-size:13px;color:#9aa7b4;display:block;margin:12px 0 6px}
+  input{width:100%;box-sizing:border-box;background:#10141b;border:1px solid #2c3646;color:#fff;border-radius:10px;padding:12px;font-size:17px}
+  .quick{display:flex;gap:8px;margin-top:8px}
+  .quick button{flex:1}
+  button{background:#f0b90b;color:#111;border:0;border-radius:10px;padding:13px;font-size:16px;font-weight:700;cursor:pointer;width:100%}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .quick button,.ghost{background:#232c39;color:#e8ecf1;font-size:14px;padding:10px}
+  .ghost{display:block;text-align:center;text-decoration:none;border-radius:10px;margin-top:8px}
+  .warn{color:#ffb4a2;font-size:13px;line-height:1.65}
+  .muted{color:#9aa7b4;font-size:12px;line-height:1.65}
+  a{color:#7cc4ff}
+  #status{white-space:pre-wrap;word-break:break-all;font-size:13px;color:#c7d0db;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>冲新币 · 一键买</h1>
+  <div class="sub">BNB Chain · PancakeSwap V2 · 只用 BNB 买，一次钱包确认</div>
+
+  <div class="card">
+    <div class="token" id="tokenName">读取代币中…</div>
+    <div class="muted">合约地址（确认前请逐字核对，防钓鱼）：</div>
+    <div class="addr" id="tokenAddr">—</div>
+    <div class="row"><span>池子 BNB 流动性</span><b id="liq">读取中…</b></div>
+    <div class="row"><span>预计得到</span><b id="quote">—</b></div>
+    <div class="row"><span>最少得到（滑点保护）</span><b id="minOut">—</b></div>
+    <div class="muted"><a id="scanLink" href="#" target="_blank" rel="noopener">在 BscScan 查看这个合约</a></div>
+  </div>
+
+  <div class="card">
+    <label for="amount">买入金额（BNB）</label>
+    <input id="amount" inputmode="decimal" value="0.05">
+    <div class="quick">
+      <button type="button" data-amt="0.01">0.01</button>
+      <button type="button" data-amt="0.05">0.05</button>
+      <button type="button" data-amt="0.1">0.1</button>
+      <button type="button" data-amt="0.5">0.5</button>
+    </div>
+    <label for="slip">滑点容忍（%）— 新币常带买卖税，默认 15%，可调</label>
+    <input id="slip" inputmode="decimal" value="15">
+    <div style="height:14px"></div>
+    <button id="buy" disabled>连接钱包并买入</button>
+    <div id="wallets"></div>
+    <a class="ghost" id="mm" href="#">在 MetaMask 里打开</a>
+    <a class="ghost" id="okx" href="#">在 OKX 钱包里打开</a>
+    <a class="ghost" id="trust" href="#">在 Trust Wallet 里打开</a>
+    <div id="status"></div>
+  </div>
+
+  <div class="card warn">
+    ⚠️ 新币风险极高：可能带高额买卖税、貔貅（只能买不能卖）、流动性被抽走，价格可以在几分钟内归零。本页只帮你发起一笔 PancakeSwap 交易，不构成投资建议，买多少自己决定。
+  </div>
+  <div class="card muted">
+    这个页面和 bot 都碰不到你的钱，也不能替你签名。交易在你自己的钱包里确认。用 BNB 买不需要授权（approve），只有一笔确认。<br>
+    路由合约（PancakeSwap V2 Router）：<span id="routerAddr"></span><br>
+    任何 bot 都不会向你要助记词或私钥，有人要就是骗局。
+  </div>
+</div>
+<script>
+'use strict';
+// 固定配置：路由/工厂/WBNB 地址已于 2026-12-15 链上核对
+// (router.factory() 与 router.WETH() 返回值一致)。
+const CHAIN_ID = '0x38'; // BNB Smart Chain (56)
+const ROUTER = '0x10ED43C718714eb63d5aA57B78B54704E256024E';
+const FACTORY = '0xca143ce32fe78f1f7019d7d551a6402fc5350c73';
+const WBNB = '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c';
+const RPCS = ['https://bsc-rpc.publicnode.com', 'https://bsc-dataseed.binance.org',
+  'https://bsc-dataseed1.defibit.io', 'https://bsc-dataseed1.ninicoin.io'];
+const SEL = { name: '0x06fdde03', symbol: '0x95d89b41', decimals: '0x313ce567',
+  getPair: '0xe6a43905', getReserves: '0x0902f1ac', token0: '0x0dfe1681',
+  getAmountsOut: '0xd06ca61f',
+  swap: '0xb6f9de95' }; // swapExactETHForTokensSupportingFeeOnTransferTokens(uint256,address[],address,uint256)
+
+const $ = (id) => document.getElementById(id);
+const q = new URLSearchParams(location.hash.slice(1));
+const token = (q.get('t') || '').trim();
+const tokenOk = /^0x[0-9a-fA-F]{40}$/.test(token);
+if (q.get('a')) $('amount').value = q.get('a');
+$('routerAddr').textContent = ROUTER;
+$('tokenAddr').textContent = tokenOk ? token : '链接缺少有效合约地址（参数 t）';
+if (tokenOk) $('scanLink').href = 'https://bscscan.com/token/' + token;
+
+// 深链：在钱包 App 内打开本页
+const here = location.href;
+$('mm').href = 'https://metamask.app.link/dapp/' + here.replace(/^https?:\/\//, '');
+$('okx').href = 'okx://wallet/dapp/url?dappUrl=' + encodeURIComponent(here);
+$('trust').href = 'https://link.trustwallet.com/open_url?coin_id=20000714&url=' + encodeURIComponent(here);
+
+const word = (v) => BigInt(v).toString(16).padStart(64, '0');
+const addrWord = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+const status = (s) => { $('status').textContent = s; };
+
+async function rpc(method, params) {
+  let last;
+  for (const url of RPCS) {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(10000) });
+      const j = await r.json();
+      if (j.result !== undefined) return j.result;
+      last = j.error;
+    } catch (e) { last = e; }
+  }
+  throw last || new Error('RPC 不可用');
+}
+const ethCall = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
+
+function decodeStr(hex) {
+  if (!hex || hex === '0x') return null;
+  try {
+    const b = new Uint8Array(hex.slice(2).match(/../g).map((h) => parseInt(h, 16)));
+    if (b.length >= 64) {
+      const len = Number(BigInt('0x' + [...b.subarray(32, 64)].map((x) => x.toString(16).padStart(2, '0')).join('')));
+      return new TextDecoder().decode(b.subarray(64, 64 + len));
+    }
+    return new TextDecoder().decode(b).replace(/\0/g, '');
+  } catch { return null; }
+}
+const toWei = (s) => {
+  const m = String(s).trim().match(/^(\d+)(?:\.(\d+))?$/);
+  if (!m || (m[2] || '').length > 18) return null;
+  return BigInt(m[1]) * 10n ** 18n + BigInt((m[2] || '').padEnd(18, '0') || '0');
+};
+const fmtUnits = (raw, dec, digits = 6) => {
+  const b = 10n ** BigInt(dec);
+  const frac = (raw % b).toString().padStart(dec, '0').slice(0, digits).replace(/0+$/, '');
+  return (raw / b).toString() + (frac ? '.' + frac : '');
+};
+
+let decimals = 18, symbol = '', quotedOut = null, minOut = null;
+
+async function loadToken() {
+  if (!tokenOk) { $('tokenName').textContent = '链接无效'; status('请从 bot 的推送链接打开本页。'); return; }
+  try {
+    const [name, sym, dec] = await Promise.all([
+      ethCall(token, SEL.name), ethCall(token, SEL.symbol), ethCall(token, SEL.decimals)]);
+    symbol = decodeStr(sym) || '?';
+    decimals = dec && dec !== '0x' ? Number(BigInt(dec)) : 18;
+    $('tokenName').textContent = `${decodeStr(name) || '?'} (${symbol})`;
+  } catch { $('tokenName').textContent = '代币信息读取失败（节点繁忙，稍后刷新）'; }
+  try {
+    const pairHex = await ethCall(FACTORY, SEL.getPair + addrWord(token) + addrWord(WBNB));
+    const pair = '0x' + pairHex.slice(-40);
+    if (/^0x0+$/.test(pair)) { $('liq').textContent = '无 PancakeSwap V2 池子（可能未毕业）'; return; }
+    const [t0, res] = await Promise.all([ethCall(pair, SEL.token0), ethCall(pair, SEL.getReserves)]);
+    const r0 = BigInt('0x' + res.slice(2, 66)), r1 = BigInt('0x' + res.slice(66, 130));
+    const wbnbReserve = ('0x' + t0.slice(-40)).toLowerCase() === WBNB ? r0 : r1;
+    $('liq').textContent = fmtUnits(wbnbReserve, 18, 4) + ' BNB';
+  } catch { $('liq').textContent = '读取失败'; }
+  await refreshQuote();
+}
+
+async function refreshQuote() {
+  quotedOut = null; minOut = null;
+  const amt = toWei($('amount').value);
+  const slipPct = parseFloat($('slip').value);
+  if (!tokenOk || !amt || amt <= 0n || !(slipPct >= 0 && slipPct < 100)) {
+    $('quote').textContent = '—'; $('minOut').textContent = '—'; $('buy').disabled = true; return;
+  }
+  try {
+    // getAmountsOut(amountIn, [WBNB, token])
+    const data = SEL.getAmountsOut + word(amt) + word(64) + word(2) + addrWord(WBNB) + addrWord(token);
+    const out = await ethCall(ROUTER, data);
+    const n = Number(BigInt('0x' + out.slice(66, 130)));
+    quotedOut = BigInt('0x' + out.slice(2 + 64 * (1 + n), 2 + 64 * (2 + n)));
+    const slipBps = BigInt(Math.round(slipPct * 100));
+    minOut = quotedOut * (10000n - slipBps) / 10000n;
+    $('quote').textContent = '≈ ' + fmtUnits(quotedOut, decimals) + ' ' + symbol;
+    $('minOut').textContent = fmtUnits(minOut, decimals) + ' ' + symbol;
+    $('buy').disabled = false;
+  } catch {
+    $('quote').textContent = '报价失败（池子不存在或流动性为零）';
+    $('minOut').textContent = '—'; $('buy').disabled = true;
+  }
+}
+
+// EIP-6963 钱包发现 + window.ethereum 兜底
+const found = [];
+window.addEventListener('eip6963:announceProvider', (e) => found.push(e.detail));
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+
+async function pickProvider() {
+  await new Promise((r) => setTimeout(r, 300));
+  const list = found.length ? found
+    : (window.ethereum ? [{ info: { name: '浏览器钱包' }, provider: window.ethereum }] : []);
+  if (!list.length) return null;
+  if (list.length === 1) return list[0].provider;
+  return new Promise((resolve) => {
+    const box = $('wallets'); box.replaceChildren();
+    for (const w of list) {
+      const b = document.createElement('button');
+      b.className = 'ghost'; b.textContent = '用 ' + w.info.name + ' 连接';
+      b.onclick = () => { box.replaceChildren(); resolve(w.provider); };
+      box.appendChild(b);
+    }
+    status('选择要连接的钱包：');
+  });
+}
+
+async function buy() {
+  const amt = toWei($('amount').value);
+  if (!amt || minOut === null) { status('金额或报价无效，先等报价出来。'); return; }
+  const provider = await pickProvider();
+  if (!provider) { status('没找到钱包。手机上请用上面的 MetaMask / OKX / Trust 深链在钱包 App 里打开本页。'); return; }
+  try {
+    status('连接钱包…');
+    const accounts = await provider.request({ method: 'eth_requestAccounts' });
+    const from = accounts[0];
+    if ((await provider.request({ method: 'eth_chainId' })) !== CHAIN_ID) {
+      try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CHAIN_ID }] }); }
+      catch {
+        await provider.request({ method: 'wallet_addEthereumChain', params: [{ chainId: CHAIN_ID,
+          chainName: 'BNB Smart Chain', nativeCurrency: { name: 'BNB', symbol: 'BNB', decimals: 18 },
+          rpcUrls: ['https://bsc-dataseed.binance.org'], blockExplorerUrls: ['https://bscscan.com'] }] });
+      }
+    }
+    // swapExactETHForTokensSupportingFeeOnTransferTokens(amountOutMin, [WBNB, token], to, deadline)
+    const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+    const data = SEL.swap + word(minOut) + word(128) + addrWord(from) + word(deadline)
+      + word(2) + addrWord(WBNB) + addrWord(token);
+    status('请在钱包里核对：买入 ' + symbol + '\n合约 ' + token + '\n金额 ' + $('amount').value + ' BNB');
+    const tx = await provider.request({ method: 'eth_sendTransaction',
+      params: [{ from, to: ROUTER, value: '0x' + amt.toString(16), data }] });
+    status('已提交：https://bscscan.com/tx/' + tx + '\n等链上确认，成交与否以 BscScan 为准。');
+  } catch (e) {
+    status('未完成：' + (e && e.message ? e.message : e));
+  }
+}
+
+document.querySelectorAll('.quick button').forEach((b) =>
+  b.addEventListener('click', () => { $('amount').value = b.dataset.amt; refreshQuote(); }));
+$('amount').addEventListener('input', refreshQuote);
+$('slip').addEventListener('input', refreshQuote);
+$('buy').addEventListener('click', buy);
+loadToken();
+</script>
+</body>
+</html>
